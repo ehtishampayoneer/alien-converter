@@ -1,0 +1,113 @@
+name: Convert GLB to USDZ with Animation
+
+on:
+  workflow_dispatch:
+
+jobs:
+  convert:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install USD Tools
+        run: |
+          pip3 install usd-core numpy
+
+      - name: Download Reality Converter CLI
+        run: |
+          # Use Apple's usdzconvert tool
+          curl -L -o usd_from_gltf.tar.gz https://github.com/nicklockwood/GLTF/releases/latest/download/usd_from_gltf-macos.tar.gz
+          tar -xzf usd_from_gltf.tar.gz || true
+          
+          # Alternative: use built-in macOS USD tools
+          which usdzconvert || echo "usdzconvert not found, using alternative"
+
+      - name: Convert GLB to USDZ
+        run: |
+          # Method 1: Try usdzconvert (comes with Xcode command line tools)
+          xcode-select --install 2>/dev/null || true
+          
+          # Method 2: Use Python USD tools
+          python3 << 'EOF'
+          import subprocess
+          import sys
+          import os
+          
+          input_file = "alien.glb"
+          output_file = "alien.usdz"
+          
+          if not os.path.exists(input_file):
+            # Find any .glb file
+            for f in os.listdir('.'):
+              if f.endswith('.glb'):
+                input_file = f
+                break
+          
+          print(f"Converting {input_file} to {output_file}")
+          
+          # Try usdzconvert first
+          try:
+            result = subprocess.run(
+              ['xcrun', 'usdz_converter', input_file, output_file],
+              capture_output=True, text=True
+            )
+            if result.returncode == 0:
+              print("SUCCESS with usdz_converter")
+              sys.exit(0)
+            print(f"usdz_converter failed: {result.stderr}")
+          except Exception as e:
+            print(f"usdz_converter not available: {e}")
+          
+          # Try usdzconvert
+          try:
+            result = subprocess.run(
+              ['usdzconvert', input_file, output_file],
+              capture_output=True, text=True
+            )
+            if result.returncode == 0:
+              print("SUCCESS with usdzconvert")
+              sys.exit(0)
+            print(f"usdzconvert failed: {result.stderr}")
+          except Exception as e:
+            print(f"usdzconvert not available: {e}")
+          
+          # Method 3: Use usd_from_gltf if available
+          try:
+            result = subprocess.run(
+              ['./usd_from_gltf', input_file, output_file],
+              capture_output=True, text=True
+            )
+            if result.returncode == 0:
+              print("SUCCESS with usd_from_gltf")
+              sys.exit(0)
+          except Exception as e:
+            print(f"usd_from_gltf not available: {e}")
+          
+          # Method 4: Use Python USD library directly
+          try:
+            from pxr import Usd, UsdGeom, UsdUtils
+            
+            # Convert using USD Python API
+            stage = Usd.Stage.Open(input_file)
+            if stage:
+              stage.Export(output_file)
+              print("SUCCESS with Python USD")
+              sys.exit(0)
+          except Exception as e:
+            print(f"Python USD failed: {e}")
+          
+          print("ERROR: All conversion methods failed")
+          sys.exit(1)
+          EOF
+
+      - name: Verify output
+        run: |
+          ls -la *.usdz 2>/dev/null || echo "No USDZ file created"
+          ls -la *.glb 2>/dev/null || echo "No GLB file found"
+
+      - name: Upload USDZ
+        uses: actions/upload-artifact@v4
+        with:
+          name: alien-usdz
+          path: "*.usdz"
+          if-no-files-found: warn
